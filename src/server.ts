@@ -4,7 +4,7 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { z } from "zod";
 import cors from "cors";
 import * as diff from 'diff';
-import { ChromeInterface } from './chrome-interface';
+import { ChromeInterface } from './chrome-interface.js';
 
 // Type for content items
 type ContentItem = {
@@ -407,7 +407,7 @@ async function startServer() {
   });
 
   // Start the server
-  const port = 3000;
+  const port = process.env.PORT ? parseInt(process.env.PORT) : 3001;
   app.listen(port, '0.0.0.0', () => {
     console.log(`MCP Server running at http://localhost:${port}`);
     console.log(`SSE endpoint: http://localhost:${port}/sse`);

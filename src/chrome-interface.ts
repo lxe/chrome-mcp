@@ -1,7 +1,12 @@
 import CDP from 'chrome-remote-interface';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import diff from 'diff';
+
+// ES module __dirname equivalent
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // Types for Chrome DevTools Protocol interactions
 interface NavigationResult {
@@ -55,6 +60,9 @@ export class ChromeInterface {
   private client: CDP.Client | null = null;
   private page: any | null = null;
   private ariaScriptTemplate: string = '';
+  private reconnecting: boolean = false;
+  private maxRetries: number = 5;
+  private retryDelay: number = 2000;
 
   constructor() {
     this.ariaScriptTemplate = loadAriaTemplate();
@@ -76,6 +84,12 @@ export class ChromeInterface {
         Network.enable(),
       ]);
 
+      // Set up disconnect handler
+      this.client.on('disconnect', () => {
+        console.log('[Connection] Chrome disconnected');
+        this.client = null;
+      });
+
       // Set up simple page load handler that injects the script
       Page.loadEventFired(async () => {
         console.log('[Page Load] Load event fired, injecting ARIA script');
@@ -90,13 +104,45 @@ export class ChromeInterface {
   }
 
   /**
+   * Ensures the connection to Chrome is active, reconnecting if necessary
+   */
+  private async ensureConnected(): Promise<void> {
+    if (this.client) return; // Already connected
+    if (this.reconnecting) {
+      // Wait for ongoing reconnection
+      await new Promise(resolve => setTimeout(resolve, this.retryDelay));
+      return this.ensureConnected();
+    }
+
+    this.reconnecting = true;
+    console.log('[Reconnect] Attempting to reconnect to Chrome...');
+
+    for (let attempt = 1; attempt <= this.maxRetries; attempt++) {
+      try {
+        await this.connect();
+        console.log('[Reconnect] Successfully reconnected to Chrome');
+        this.reconnecting = false;
+        return;
+      } catch (error) {
+        console.error(`[Reconnect] Attempt ${attempt}/${this.maxRetries} failed:`, error);
+        if (attempt < this.maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, this.retryDelay));
+        }
+      }
+    }
+
+    this.reconnecting = false;
+    throw new Error('Failed to reconnect to Chrome after maximum retries');
+  }
+
+  /**
    * Injects the ARIA interactive elements script into the page
    */
   private async injectAriaScript() {
     if (!this.client?.Runtime) return;
-    
+
     console.log('[ARIA] Injecting ARIA interactive elements script');
-    
+
     await this.client.Runtime.evaluate({
       expression: this.ariaScriptTemplate
     });
@@ -106,8 +152,9 @@ export class ChromeInterface {
    * Navigates to a URL and waits for page load
    */
   async navigate(url: string): Promise<NavigationResult> {
-    if (!this.client) throw new Error('Chrome not connected');
-    
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
+
     console.log(`[Navigation] Starting navigation to ${url}`);
     
     try {
@@ -141,7 +188,8 @@ export class ChromeInterface {
    * Simulates a mouse click at specified coordinates with verification
    */
   async click(x: number, y: number) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Input, Runtime } = this.client;
 
     // Get element info before clicking
@@ -240,7 +288,8 @@ export class ChromeInterface {
    * Simulates a double click at specified coordinates
    */
   async doubleClick(x: number, y: number) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Input } = this.client;
 
     const dispatchMouseEvent = async (options: MouseEventOptions) => {
@@ -263,7 +312,8 @@ export class ChromeInterface {
    * Simulates a triple click at specified coordinates
    */
   async tripleClick(x: number, y: number) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Input } = this.client;
 
     const dispatchMouseEvent = async (options: MouseEventOptions) => {
@@ -286,7 +336,8 @@ export class ChromeInterface {
    * Focuses an element by its index in the interactive elements array
    */
   async focusElementByIndex(index: number) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     // Get element and focus it
@@ -324,7 +375,8 @@ export class ChromeInterface {
    * Clicks an element by its index in the interactive elements array
    */
   async clickElementByIndex(index: number) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     // Get element info and coordinates
@@ -384,7 +436,8 @@ export class ChromeInterface {
    * Types text with support for special keys
    */
   async type(text: string) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Input } = this.client;
 
     // Add random delay between keystrokes to simulate human typing
@@ -602,7 +655,8 @@ export class ChromeInterface {
    * Gets text content of an element by selector
    */
   async getElementText(selector: string): Promise<string> {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     const result = await Runtime.evaluate({
@@ -627,7 +681,8 @@ export class ChromeInterface {
    * Gets semantic information about the page
    */
   async getPageInfo() {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     const { result } = await Runtime.evaluate({
@@ -642,7 +697,8 @@ export class ChromeInterface {
    * Highlights an element briefly before interaction
    */
   private async highlightElement(element: string) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     await Runtime.evaluate({
@@ -673,7 +729,8 @@ export class ChromeInterface {
    * Gets the current page state
    */
   async getPageState() {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     const result = await Runtime.evaluate({
@@ -704,8 +761,9 @@ export class ChromeInterface {
    * Navigates back in history
    */
   async goBack(): Promise<NavigationResult> {
-    if (!this.client) throw new Error('Chrome not connected');
-    
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
+
     console.log('[Navigation] Going back in history');
     await this.client.Page.navigate({ url: 'javascript:history.back()' });
     
@@ -723,8 +781,9 @@ export class ChromeInterface {
    * Navigates forward in history
    */
   async goForward(): Promise<NavigationResult> {
-    if (!this.client) throw new Error('Chrome not connected');
-    
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
+
     console.log('[Navigation] Going forward in history');
     await this.client.Page.navigate({ url: 'javascript:history.forward()' });
     
@@ -742,7 +801,8 @@ export class ChromeInterface {
    * Evaluates JavaScript code in the page context
    */
   async evaluate(expression: string) {
-    if (!this.client) throw new Error('Chrome not connected');
+    await this.ensureConnected();
+    if (!this.client) throw new Error('Failed to establish connection to Chrome');
     const { Runtime } = this.client;
 
     const result = await Runtime.evaluate({
